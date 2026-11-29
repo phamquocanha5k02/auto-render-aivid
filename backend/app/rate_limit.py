@@ -38,3 +38,7 @@ def limit_create(user: User = Depends(current_user)) -> None:
 
 def limit_read(user: User = Depends(current_user)) -> None:
     check_limit(redis_client(), f"read:{user.id}", 120, 60)
+
+
+def limit_events(user: User = Depends(current_user)) -> None:
+    check_limit(redis_client(), f"events:{user.id}", 30, 60)
