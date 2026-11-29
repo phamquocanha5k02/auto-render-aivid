@@ -69,6 +69,18 @@ class Storage:
         except ClientError:
             return False
 
+    def read_image(self, key: str) -> tuple[bytes, str]:
+        try:
+            response = self.internal.get_object(Bucket=self.bucket, Key=key)
+            try:
+                content = response["Body"].read()
+            finally:
+                response["Body"].close()
+            content_type = response.get("ContentType") or "application/octet-stream"
+            return content, content_type
+        except ClientError as exc:
+            raise ValueError("input image unavailable") from exc
+
     def save_video(self, key: str, content: bytes) -> None:
         self.ensure_bucket()
         self.internal.put_object(Bucket=self.bucket, Key=key, Body=content, ContentType="video/mp4")

@@ -29,6 +29,12 @@ def client(monkeypatch: pytest.MonkeyPatch) -> Generator[tuple[TestClient, Sessi
     for dependency in (limit_auth, limit_create, limit_read, limit_upload):
         app.dependency_overrides[dependency] = lambda: None
     monkeypatch.setattr("app.api.jobs.run_job.delay", lambda job_id: None)
+
+    class SilentRedis:
+        def publish(self, channel, version):
+            pass
+
+    monkeypatch.setattr("app.realtime.redis_client", lambda: SilentRedis())
     with TestClient(app) as http:
         yield http, session
     app.dependency_overrides.clear()
@@ -190,6 +196,7 @@ def test_job_list_cursor_returns_each_job_once(client):
             headers=headers | {"Idempotency-Key": f"page-key-{index}"},
         )
         assert response.status_code == 201
+        assert http.post(f"/api/v1/jobs/{response.json()['id']}/cancel", headers=headers).status_code == 200
     db.expire_all()
     seen = []
     cursor = None

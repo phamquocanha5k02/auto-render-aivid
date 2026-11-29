@@ -19,8 +19,26 @@ class Settings(BaseSettings):
     minio_secure: bool = False
     initial_credits: int = 5
     job_credit_cost: int = 1
+    max_concurrent_jobs: int = 2
+    job_timeout_seconds: int = 600
+    worker_poll_seconds: int = 2
+    admin_emails: str = ""
     prompt_blocklist: str = "child sexual abuse,child pornography"
     cors_origin: str = "http://localhost:3000"
+    fal_key: str = ""
+    fal_api_base_url: str = "https://queue.fal.run"
+    fal_t2v_model: str = "fal-ai/wan-t2v"
+    fal_i2v_model: str = "fal-ai/wan-i2v"
+    fal_http_timeout_seconds: float = 30.0
+    fal_max_video_bytes: int = 209_715_200
+    local_backend: str = "diffusers"
+    local_device: str = "auto"
+    local_t2v_model: str = "THUDM/CogVideoX-2b"
+    local_i2v_model: str = "THUDM/CogVideoX-5b-I2V"
+    local_max_concurrency: int = 1
+    local_inference_steps: int = 20
+    local_inference_timeout_seconds: int = 540
+    local_work_dir: str = "/tmp/studio-local"
 
 
 @lru_cache

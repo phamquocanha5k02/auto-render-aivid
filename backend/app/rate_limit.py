@@ -16,7 +16,7 @@ def redis_client() -> Redis:
 
 def check_limit(client: Redis, key: str, maximum: int, seconds: int) -> None:
     count = client.incr(key)
-    if count == 1:
+    if count == 1 or client.ttl(key) < 0:
         client.expire(key, seconds)
     if count > maximum:
         retry_after = max(1, client.ttl(key))

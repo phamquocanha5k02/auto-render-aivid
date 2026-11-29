@@ -20,10 +20,15 @@ def register(body: RegisterRequest, db: Session = Depends(get_db)) -> User:
     email = str(body.email).lower()
     if db.scalar(select(User).where(User.email == email)):
         raise api_error(409, "conflict", "Email đã tồn tại.")
+    settings = get_settings()
+    admin_allowlist = {
+        entry.strip().lower() for entry in settings.admin_emails.split(",") if entry.strip()
+    }
     user = User(
         email=email,
         password_hash=hash_password(body.password),
-        credits_balance=get_settings().initial_credits,
+        role="admin" if email in admin_allowlist else "user",
+        credits_balance=settings.initial_credits,
     )
     db.add(user)
     db.commit()
