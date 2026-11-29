@@ -1,6 +1,7 @@
 from app.config import get_settings
 from app.providers.base import VideoProvider
 from app.providers.fal import FalProvider
+from app.providers.local import LocalDiffusersProvider
 from app.providers.mock import MockProvider
 
 
@@ -10,4 +11,6 @@ def get_provider(name: str | None = None) -> VideoProvider:
         return MockProvider()
     if selected == "fal":
         return FalProvider()
-    raise ValueError(f"Provider {selected} is not available in this phase")
+    if selected == "local":
+        return LocalDiffusersProvider()
+    raise ValueError(f"Unsupported video provider: {selected}")

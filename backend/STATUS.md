@@ -48,8 +48,19 @@ Giai đoạn 3 bổ sung migration `0002_credit_audit` (mở rộng `credit_tran
 | Lưu trữ đầu vào / đầu ra | Đọc ảnh xác minh từ MinIO private, tải video hoàn thành về MinIO private trước khi commit `completed`, không gửi `FAL_KEY` sang CDN ngoài và không lưu URL tạm của Fal lâu dài |
 | Điều phối worker & timeout | Hỗ trợ trạng thái `queued`/`processing` từ provider, retry lỗi mạng/5xx tạm thời có backoff, giới hạn `JOB_TIMEOUT_SECONDS` tự chuyển `failed` (`provider_timeout`) + hoàn credit một lần |
 
-## Các giai đoạn sau
+## Giai đoạn 5: LocalDiffusersProvider
 
-| Endpoint / chức năng | Giai đoạn | Trạng thái |
-| --- | --- | --- |
-| LocalDiffusersProvider | 5 | Chưa triển khai |
+| Thành phần | Trạng thái |
+| --- | --- |
+| `LocalDiffusersProvider` (`submit` / `poll` / `cancel`) | Đã triển khai (`VIDEO_PROVIDER=local`), hỗ trợ cả `text_to_video` (`LOCAL_T2V_MODEL`) và `image_to_video` (`LOCAL_I2V_MODEL`) |
+| Thực thi ngoài API process & GPU concurrency | Tách inference sang tiến trình con độc lập (`app.providers.local_runner`), điều phối hàng đợi và khoá slot GPU qua Redis (`LOCAL_MAX_CONCURRENCY`), chia sẻ thư mục tạm `local_work` giữa API và worker |
+| Xử lý tiến độ, cancel, OOM, crash & dọn tệp tạm | Ghi tiến độ nguyên tử theo từng denoising step, kiểm tra `cancel.flag` giữa các step để dừng sớm, không ghi video lên MinIO khi job đã huỷ, bắt `OutOfMemoryError` -> `provider_oom`, phát hiện tiến trình con chết đột ngột khi restart worker, tự xoá thư mục tạm sau khi kết thúc |
+
+### Yêu cầu GPU/CPU và giới hạn vận hành (`VIDEO_PROVIDER=local`)
+
+- **Cài đặt phụ thuộc local**: Mặc định image API/worker giữ nhẹ cho `mock`/`fal`; khi triển khai node GPU chạy `local`, cài thêm gói `pip install '.[local]'` (`torch`, `diffusers`, `transformers`, `accelerate`, `imageio[ffmpeg]`, `Pillow`). Để kiểm thử không cần GPU có thể đặt `LOCAL_BACKEND=stub`.
+- **Phần cứng khuyến nghị**:
+  - `THUDM/CogVideoX-2b` (`fp16` kèm `enable_model_cpu_offload` + `vae.enable_slicing`): tối thiểu **12–16 GB VRAM** NVIDIA CUDA.
+  - `THUDM/CogVideoX-5b-I2V`: khuyến nghị **16–24 GB VRAM**.
+  - Chế độ `LOCAL_DEVICE=cpu` chỉ dùng để kiểm tra tích hợp quy mô nhỏ vì thời gian render rất chậm và dễ vượt `LOCAL_INFERENCE_TIMEOUT_SECONDS` (mặc định `540` giây).
+- **Giới hạn vận hành**: Giữ `LOCAL_MAX_CONCURRENCY=1` trên mỗi GPU đơn để tránh tranh chấp VRAM gây `provider_oom`; đảm bảo thư mục `LOCAL_WORK_DIR` còn trống tối thiểu `2 GB` cho tệp ảnh đầu vào và MP4 trung gian trước khi chuyển vào MinIO private.

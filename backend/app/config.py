@@ -31,6 +31,14 @@ class Settings(BaseSettings):
     fal_i2v_model: str = "fal-ai/wan-i2v"
     fal_http_timeout_seconds: float = 30.0
     fal_max_video_bytes: int = 209_715_200
+    local_backend: str = "diffusers"
+    local_device: str = "auto"
+    local_t2v_model: str = "THUDM/CogVideoX-2b"
+    local_i2v_model: str = "THUDM/CogVideoX-5b-I2V"
+    local_max_concurrency: int = 1
+    local_inference_steps: int = 20
+    local_inference_timeout_seconds: int = 540
+    local_work_dir: str = "/tmp/studio-local"
 
 
 @lru_cache

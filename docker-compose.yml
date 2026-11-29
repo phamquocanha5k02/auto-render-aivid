@@ -34,6 +34,14 @@ services:
       FAL_T2V_MODEL: ${FAL_T2V_MODEL:-fal-ai/wan-t2v}
       FAL_I2V_MODEL: ${FAL_I2V_MODEL:-fal-ai/wan-i2v}
       FAL_HTTP_TIMEOUT_SECONDS: ${FAL_HTTP_TIMEOUT_SECONDS:-30}
+      LOCAL_BACKEND: ${LOCAL_BACKEND:-diffusers}
+      LOCAL_DEVICE: ${LOCAL_DEVICE:-auto}
+      LOCAL_T2V_MODEL: ${LOCAL_T2V_MODEL:-THUDM/CogVideoX-2b}
+      LOCAL_I2V_MODEL: ${LOCAL_I2V_MODEL:-THUDM/CogVideoX-5b-I2V}
+      LOCAL_MAX_CONCURRENCY: ${LOCAL_MAX_CONCURRENCY:-1}
+      LOCAL_INFERENCE_STEPS: ${LOCAL_INFERENCE_STEPS:-20}
+      LOCAL_INFERENCE_TIMEOUT_SECONDS: ${LOCAL_INFERENCE_TIMEOUT_SECONDS:-540}
+      LOCAL_WORK_DIR: ${LOCAL_WORK_DIR:-/tmp/studio-local}
       JOB_TIMEOUT_SECONDS: ${JOB_TIMEOUT_SECONDS:-600}
       MINIO_ENDPOINT: minio:9000
       MINIO_PUBLIC_ENDPOINT: localhost:9000
@@ -46,6 +54,7 @@ services:
       ADMIN_EMAILS: ${ADMIN_EMAILS:-}
       PROMPT_BLOCKLIST: ${PROMPT_BLOCKLIST:-child sexual abuse,child pornography}
     ports: ["8000:8000"]
+    volumes: [local_work:/tmp/studio-local]
     depends_on:
       postgres: {condition: service_healthy}
       redis: {condition: service_started}
@@ -54,6 +63,7 @@ services:
     build: ./backend
     command: ["celery", "-A", "app.worker.celery_app", "worker", "--loglevel=info"]
     environment: *backend_env
+    volumes: [local_work:/tmp/studio-local]
     depends_on:
       api: {condition: service_started}
   beat:
@@ -65,3 +75,4 @@ services:
 volumes:
   postgres_data:
   minio_data:
+  local_work:

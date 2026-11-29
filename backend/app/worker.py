@@ -114,6 +114,10 @@ def run_job(job_id: str) -> None:
             raise ProviderError(result.error_code or "generation_failed")
         if result.status != "completed" or not result.output_bytes:
             raise ProviderError("provider_unavailable")
+        with SessionLocal() as db:
+            active_status = db.scalar(select(Job.status).where(Job.id == identifier))
+            if active_status != "processing":
+                return
         output_key = f"users/{owner_id}/videos/{identifier}.mp4"
         storage.save_video(output_key, result.output_bytes)
         with SessionLocal() as db:
