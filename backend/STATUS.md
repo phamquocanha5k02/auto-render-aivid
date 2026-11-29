@@ -40,9 +40,16 @@ Worker và API huỷ job phát tín hiệu Redis sau commit. Stream subscribe tr
 
 Giai đoạn 3 bổ sung migration `0002_credit_audit` (mở rộng `credit_transactions` cho `adjustment`, ràng buộc toàn vẹn sổ cái và index phân trang), giới hạn số job chạy đồng thời theo `MAX_CONCURRENT_JOBS` trả `429` + `Retry-After`, tự phục hồi TTL cho bộ đếm rate limit Redis, cấu hình `ADMIN_EMAILS` tuỳ chọn để cấp quyền admin khi đăng ký, chuẩn hoá chuỗi thời gian RFC 3339 UTC (`Z`), cùng bộ kiểm thử `pytest` cho phân quyền, idempotency race, hoàn credit idempotent và migration tiến/lùi.
 
+## Giai đoạn 4: FalProvider
+
+| Thành phần | Trạng thái |
+| --- | --- |
+| `FalProvider` (`submit` / `poll` / `cancel`) | Đã triển khai qua Fal Queue REST API (`VIDEO_PROVIDER=fal`), hỗ trợ cả `text_to_video` và `image_to_video` |
+| Lưu trữ đầu vào / đầu ra | Đọc ảnh xác minh từ MinIO private, tải video hoàn thành về MinIO private trước khi commit `completed`, không gửi `FAL_KEY` sang CDN ngoài và không lưu URL tạm của Fal lâu dài |
+| Điều phối worker & timeout | Hỗ trợ trạng thái `queued`/`processing` từ provider, retry lỗi mạng/5xx tạm thời có backoff, giới hạn `JOB_TIMEOUT_SECONDS` tự chuyển `failed` (`provider_timeout`) + hoàn credit một lần |
+
 ## Các giai đoạn sau
 
 | Endpoint / chức năng | Giai đoạn | Trạng thái |
 | --- | --- | --- |
-| FalProvider | 4 | Chưa triển khai |
 | LocalDiffusersProvider | 5 | Chưa triển khai |
