@@ -3,7 +3,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api import auth, events, jobs, uploads
+from app.api import admin, auth, credits, events, jobs, uploads
 from app.config import get_settings
 
 app = FastAPI(title="AI Video Studio API", version="1.0.0")
@@ -17,6 +17,8 @@ app.include_router(auth.router, prefix="/api/v1")
 app.include_router(uploads.router, prefix="/api/v1")
 app.include_router(jobs.router, prefix="/api/v1")
 app.include_router(events.router, prefix="/api/v1")
+app.include_router(credits.router, prefix="/api/v1")
+app.include_router(admin.router, prefix="/api/v1")
 
 
 @app.exception_handler(HTTPException)

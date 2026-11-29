@@ -11,8 +11,8 @@ from app.models import Job, UploadIntent, utc_now
 from app.providers.base import VideoRequest
 from app.providers.factory import get_provider
 from app.realtime import publish_change
+from app.services.credits import refund
 from app.services.job_state import next_state
-from app.services.jobs import refund
 from app.storage import Storage
 
 celery_app = Celery("studio", broker=get_settings().redis_url, backend=get_settings().redis_url)

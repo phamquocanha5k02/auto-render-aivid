@@ -59,3 +59,9 @@ def current_user(
     if user is None:
         raise api_error(401, "unauthorized", "Cần đăng nhập.")
     return user
+
+
+def current_admin(user: User = Depends(current_user)) -> User:
+    if user.role != "admin":
+        raise api_error(403, "forbidden", "Không có quyền thực hiện.")
+    return user

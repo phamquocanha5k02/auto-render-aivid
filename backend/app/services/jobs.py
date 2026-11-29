@@ -1,17 +1,17 @@
-import base64
-import binascii
 import hashlib
 import json
-from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.errors import api_error
-from app.models import CreditTransaction, Job, UploadIntent, User, utc_now
+from app.models import Job, UploadIntent, User, utc_now
 from app.schemas import ImageJobRequest, JobResponse, TextJobRequest
+from app.services.credits import refund, reserve
+from app.services.pagination import decode_cursor, encode_cursor
 from app.storage import Storage
 
 
@@ -46,7 +46,7 @@ def public_job(job: Job, storage: Storage | None = None) -> JobResponse:
 def owned_job(db: Session, user_id: UUID, job_id: UUID, lock: bool = False) -> Job:
     stmt = select(Job).where(Job.id == job_id, Job.user_id == user_id)
     if lock:
-        stmt = stmt.with_for_update()
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
     job = db.scalar(stmt)
     if job is None:
         raise api_error(404, "not_found", "Không tìm thấy tài nguyên.")
@@ -73,7 +73,12 @@ def _create(
     source_id: UUID | None = None,
     storage: Storage | None = None,
 ) -> tuple[Job, bool]:
-    user = db.scalar(select(User).where(User.id == user_id).with_for_update())
+    user = db.scalar(
+        select(User)
+        .where(User.id == user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     if user is None:
         raise api_error(401, "unauthorized", "Cần đăng nhập.")
     existing = db.scalar(
@@ -91,11 +96,16 @@ def _create(
         raise api_error(422, "prompt_rejected", "Prompt không được chấp nhận.")
     if input_key:
         verify_input(db, user_id, input_key, storage or Storage())
+    active = db.scalar(
+        select(func.count(Job.id)).where(
+            Job.user_id == user_id, Job.status.in_(["queued", "processing"])
+        )
+    )
+    if active >= get_settings().max_concurrent_jobs:
+        raise api_error(429, "rate_limited", "Thử lại sau.", {"Retry-After": "30"})
     cost = get_settings().job_credit_cost
     if user.credits_balance < cost:
         raise api_error(402, "insufficient_credits", "Không đủ credit.")
-    user.credits_balance -= cost
-    user.updated_at = utc_now()
     job = Job(
         user_id=user_id,
         source_job_id=source_id,
@@ -112,16 +122,23 @@ def _create(
     )
     db.add(job)
     db.flush()
-    db.add(
-        CreditTransaction(
-            user_id=user_id,
-            job_id=job.id,
-            kind="reserve",
-            amount=-cost,
-            balance_after=user.credits_balance,
+    reserve(db, user, job, cost)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raced = db.scalar(
+            select(Job).where(
+                Job.user_id == user_id, Job.idempotency_scope == scope, Job.idempotency_key == key
+            )
         )
-    )
-    db.commit()
+        if raced is not None:
+            if raced.request_hash != request_hash:
+                raise api_error(
+                    409, "conflict", "Idempotency-Key đã dùng cho yêu cầu khác."
+                ) from None
+            return raced, False
+        raise api_error(409, "conflict", "Yêu cầu xung đột với trạng thái hiện tại.") from None
     return job, True
 
 
@@ -168,38 +185,21 @@ def retry_job(
     )
 
 
-def refund(db: Session, job: Job) -> None:
-    existing = db.scalar(
-        select(CreditTransaction.id).where(
-            CreditTransaction.job_id == job.id, CreditTransaction.kind == "refund"
-        )
-    )
-    if existing:
-        return
-    user = db.scalar(select(User).where(User.id == job.user_id).with_for_update())
-    reserve = db.scalar(
-        select(CreditTransaction).where(
-            CreditTransaction.job_id == job.id, CreditTransaction.kind == "reserve"
-        )
-    )
-    if user is None or reserve is None:
-        raise RuntimeError("missing credit reserve")
-    amount = -reserve.amount
-    user.credits_balance += amount
-    user.updated_at = utc_now()
-    db.add(
-        CreditTransaction(
-            user_id=user.id,
-            job_id=job.id,
-            kind="refund",
-            amount=amount,
-            balance_after=user.credits_balance,
-        )
-    )
-
-
 def cancel_job(db: Session, user_id: UUID, job_id: UUID) -> Job:
     job = owned_job(db, user_id, job_id, lock=True)
+    return _cancel_locked_job(db, job)
+
+
+def admin_cancel_job(db: Session, job_id: UUID) -> Job:
+    job = db.scalar(
+        select(Job).where(Job.id == job_id).with_for_update().execution_options(populate_existing=True)
+    )
+    if job is None:
+        raise api_error(404, "not_found", "Không tìm thấy tài nguyên.")
+    return _cancel_locked_job(db, job)
+
+
+def _cancel_locked_job(db: Session, job: Job) -> Job:
     if job.status == "cancelled":
         return job
     if job.status in ("completed", "failed"):
@@ -215,26 +215,6 @@ def cancel_job(db: Session, user_id: UUID, job_id: UUID) -> Job:
     return job
 
 
-def encode_cursor(job: Job) -> str:
-    created_at = job.created_at
-    if created_at.tzinfo is None:
-        created_at = created_at.replace(tzinfo=UTC)
-    raw = f"{created_at.isoformat()}|{job.id}".encode()
-    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
-
-
-def decode_cursor(cursor: str) -> tuple[datetime, UUID]:
-    try:
-        raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode()
-        timestamp, job_id = raw.split("|", 1)
-        stamp = datetime.fromisoformat(timestamp)
-        if stamp.tzinfo is None:
-            raise ValueError
-        return stamp.astimezone(UTC), UUID(job_id)
-    except (ValueError, UnicodeError, binascii.Error):
-        raise api_error(422, "validation_error", "Cursor không hợp lệ.") from None
-
-
 def list_jobs(
     db: Session, user_id: UUID, limit: int, cursor: str | None, status: str | None
 ) -> tuple[list[Job], str | None]:
@@ -247,5 +227,9 @@ def list_jobs(
             or_(Job.created_at < created_at, and_(Job.created_at == created_at, Job.id < job_id))
         )
     items = list(db.scalars(stmt.order_by(Job.created_at.desc(), Job.id.desc()).limit(limit + 1)))
-    next_cursor = encode_cursor(items[limit - 1]) if len(items) > limit else None
+    next_cursor = (
+        encode_cursor(items[limit - 1].created_at, items[limit - 1].id)
+        if len(items) > limit
+        else None
+    )
     return items[:limit], next_cursor

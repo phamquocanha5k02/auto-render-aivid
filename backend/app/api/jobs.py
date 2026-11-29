@@ -36,7 +36,7 @@ def listing(
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
     limit: int = Query(20, ge=1, le=100),
-    cursor: str | None = None,
+    cursor: str | None = Query(None, min_length=1),
     status: str | None = Query(None, pattern="^(queued|processing|completed|failed|cancelled)$"),
 ) -> JobPage:
     items, next_cursor = list_jobs(db, user.id, limit, cursor, status)

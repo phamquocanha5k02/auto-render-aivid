@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     minio_secure: bool = False
     initial_credits: int = 5
     job_credit_cost: int = 1
+    max_concurrent_jobs: int = 2
+    admin_emails: str = ""
     prompt_blocklist: str = "child sexual abuse,child pornography"
     cors_origin: str = "http://localhost:3000"
 

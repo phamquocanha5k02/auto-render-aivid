@@ -24,11 +24,25 @@ Giai đoạn 1 có migration ban đầu, reserve/refund credit để đáp ứng
 
 Worker và API huỷ job phát tín hiệu Redis sau commit. Stream subscribe trước khi đọc snapshot; các cập nhật bị lỡ tín hiệu được khôi phục bằng lần đọc PostgreSQL tiếp theo hoặc khi kết nối lại. Chưa kiểm thử tích hợp với Redis/PostgreSQL thật trong Docker ở môi trường hiện tại.
 
+## Giai đoạn 3: credit ledger, quota và quản trị
+
+| Endpoint | Trạng thái |
+| --- | --- |
+| `GET /api/v1/credits/balance` | Đã triển khai |
+| `GET /api/v1/credits/transactions` | Đã triển khai (cursor pagination `created_at DESC, id DESC`) |
+| `GET /api/v1/admin/users` | Đã triển khai (`role=admin`, cursor pagination) |
+| `GET /api/v1/admin/users/{user_id}` | Đã triển khai (`AdminUser` kèm `credits_balance`) |
+| `POST /api/v1/admin/users/{user_id}/credits` | Đã triển khai (audit `actor_user_id` + `reason`, `Idempotency-Key`, chống âm số dư, rate limit) |
+| `GET /api/v1/admin/users/{user_id}/credits/transactions` | Đã triển khai |
+| `GET /api/v1/admin/jobs` | Đã triển khai (lọc `user_id`, `status`, cursor pagination) |
+| `GET /api/v1/admin/jobs/{job_id}` | Đã triển khai |
+| `POST /api/v1/admin/jobs/{job_id}/cancel` | Đã triển khai (huỷ có điều kiện, hoàn credit một lần, phát SSE sau commit, huỷ provider best-effort) |
+
+Giai đoạn 3 bổ sung migration `0002_credit_audit` (mở rộng `credit_transactions` cho `adjustment`, ràng buộc toàn vẹn sổ cái và index phân trang), giới hạn số job chạy đồng thời theo `MAX_CONCURRENT_JOBS` trả `429` + `Retry-After`, tự phục hồi TTL cho bộ đếm rate limit Redis, cấu hình `ADMIN_EMAILS` tuỳ chọn để cấp quyền admin khi đăng ký, chuẩn hoá chuỗi thời gian RFC 3339 UTC (`Z`), cùng bộ kiểm thử `pytest` cho phân quyền, idempotency race, hoàn credit idempotent và migration tiến/lùi.
+
 ## Các giai đoạn sau
 
 | Endpoint / chức năng | Giai đoạn | Trạng thái |
 | --- | --- | --- |
-| `GET /api/v1/credits/balance`, `GET /api/v1/credits/transactions` | 3 | Chưa triển khai |
-| Các endpoint `/api/v1/admin/*`, quota nâng cao | 3 | Chưa triển khai |
 | FalProvider | 4 | Chưa triển khai |
 | LocalDiffusersProvider | 5 | Chưa triển khai |
