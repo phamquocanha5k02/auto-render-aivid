@@ -1,0 +1,10 @@
+﻿certs/*
+!certs/.gitkeep
+.env
+node_modules/
+__pycache__/
+.venv/
+.next/
+*.log
+__pycache__/
+.pytest_cache/
