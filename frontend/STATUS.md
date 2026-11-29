@@ -50,6 +50,25 @@ Nhánh làm việc: `frontend-dev`
 
 ---
 
+## Giai đoạn 3: Tiến độ SSE + Thư viện Video (`/gallery`) + Trang Chi tiết (`/jobs/[jobId]`) — Hoàn thành
+
+### Hạng mục đã triển khai
+- **Logic thuần & Hooks điều phối (`src/lib/gallery-and-detail.ts`, `src/hooks/useJobProgressStream.ts`, `src/hooks/useJobsGallery.ts`, `src/hooks/useJobDetail.ts`)**:
+  - `mergeCursorJobPages` & `upsertJobInList`: Gộp phân trang cursor nguyên văn `next_cursor` không trùng lặp và chỉ áp dụng cập nhật khi `job.version` tăng chặt.
+  - `shouldRefreshCompletedOutputUrl` & `mergeRefreshedJobRead`: Phát hiện sớm `output_url_expires_at` sắp hết hạn, gọi lại `GET /api/v1/jobs/{job_id}` để nhận URL ký sẵn mới ngay cả khi `version` giữ nguyên ở trạng thái `completed` nhưng vẫn loại bỏ mọi bản đọc cũ hơn (`version < current.version`).
+  - `useJobProgressStream`: Kết nối `GET /api/v1/jobs/{job_id}/events` qua `fetch` streaming (`Authorization: Bearer`), tự động fallback sang chu kỳ `getJob` có kiểm soát nếu SSE mất kết nối và phát tín hiệu làm mới số dư credit ngay khi job chuyển sang `failed` hoặc `cancelled`.
+  - `useJobsGallery` & `useJobDetail`: Phân trang cursor, lọc theo 5 trạng thái hợp đồng, theo dõi trực tiếp tối đa 3 job đang chạy trong thư viện, xử lý `POST /jobs/{id}/cancel` (`queued | processing`) và `POST /jobs/{id}/retry` kèm `IdempotencyTracker` (`failed | cancelled` → chuyển hướng sang job mới có `source_job_id`, giữ nguyên trạng thái terminal của job gốc).
+- **Giao diện Thư viện & Chi tiết Job (`src/components/jobs/*`, `src/app/(studio)/gallery/page.tsx`, `src/app/(studio)/jobs/[jobId]/page.tsx`)**:
+  - `JobProgressBar`: Dùng `transform: scaleX(...)` (`origin-left`) chạy trên compositor ở 60/120fps thay vì animate `width`, tôn trọng `prefers-reduced-motion`.
+  - `VideoGalleryView` & `GalleryCard`: Bộ lọc trạng thái trượt ngang mượt trên di động (`touch-action: pan-x`), lưới thẻ video có đủ `loading` skeleton, `error`, `empty` và nút tải thêm theo `next_cursor`.
+  - `JobDetailView` & `VideoPlayerCard`: Trình phát `<video controls playsInline preload="metadata">`, nút tải video, tự động/chủ động làm mới `output_url`, hiển thị `error_code` an toàn, liên kết ngược tới `source_job_id` và nối trực tiếp từ thẻ job vừa tạo ở `/create`.
+
+### Kiểm tra chất lượng (Pass)
+- `npm run lint` (`eslint src`): Pass (0 lỗi, 0 cảnh báo)
+- `npm run typecheck` (`tsc --noEmit`): Pass (0 lỗi)
+- `npm test` (29/29 test đơn vị & tích hợp MSW/SSE/Upload/Gallery/Cancel/Retry): Pass
+
+---
+
 ## Các giai đoạn tiếp theo
-- [ ] **Giai đoạn 3**: Tiến độ SSE trực tiếp + Thư viện video (`/gallery` phân trang cursor, lọc trạng thái) + Trang chi tiết job (`/jobs/[jobId]`, cancel, retry tạo job mới, làm mới `output_url` hết hạn).
 - [ ] **Giai đoạn 4**: Trang số dư & lịch sử giao dịch credit (`/credits`) + Khu vực quản trị (`/admin/users`, `/admin/jobs`, điều chỉnh credit có `reason` và `Idempotency-Key`).

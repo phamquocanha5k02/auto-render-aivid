@@ -42,12 +42,13 @@ export function RecentSubmittedJobCard({ jobs }: RecentSubmittedJobCardProps) {
               className="rounded-xl border border-[#222736] bg-[#0c0e15] p-3.5"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span
-                  title={job.id}
-                  className="font-mono text-xs font-medium tabular-nums text-[#cbd5e1]"
+                <Link
+                  href={`/jobs/${job.id}`}
+                  title={`Xem tiến độ job ${job.id}`}
+                  className="font-mono text-xs font-medium tabular-nums text-[#fbbf24] underline-offset-4 hover:underline"
                 >
                   #{job.id.slice(0, 8)}
-                </span>
+                </Link>
                 <div className="flex items-center gap-1.5">
                   <Badge variant="neutral" className="shrink-0">
                     {job.mode === "image_to_video" ? "Ảnh gốc" : "Văn bản"}
@@ -66,9 +67,17 @@ export function RecentSubmittedJobCard({ jobs }: RecentSubmittedJobCardProps) {
                 {job.prompt}
               </p>
 
-              <p className="mt-2 font-mono text-[11px] tabular-nums text-[#64748b]">
-                Tạo lúc {formatDateTime(job.created_at)} · provider: {job.provider}
-              </p>
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                <p className="font-mono text-[11px] tabular-nums text-[#64748b]">
+                  {formatDateTime(job.created_at)} · {job.provider}
+                </p>
+                <Link
+                  href={`/jobs/${job.id}`}
+                  className="text-xs font-medium text-[#67e8f9] underline-offset-4 hover:underline"
+                >
+                  Xem tiến độ trực tiếp
+                </Link>
+              </div>
             </li>
           ))}
         </ul>
