@@ -10,6 +10,7 @@ from app.db import SessionLocal
 from app.models import Job, UploadIntent, utc_now
 from app.providers.base import VideoRequest
 from app.providers.factory import get_provider
+from app.realtime import publish_change
 from app.services.job_state import next_state
 from app.services.jobs import refund
 from app.storage import Storage
@@ -27,6 +28,7 @@ def run_job(job_id: str) -> None:
         job = db.scalar(select(Job).where(Job.id == identifier).with_for_update())
         if job is None or job.status not in ("queued", "processing"):
             return
+        started = job.status == "queued"
         if job.status == "queued":
             job.progress = next_state("queued", "processing", job.progress, 1)
             job.status = "processing"
@@ -34,6 +36,8 @@ def run_job(job_id: str) -> None:
             job.updated_at = utc_now()
             job.version += 1
         db.commit()
+        if started:
+            publish_change(job.id, job.version)
         request = VideoRequest(str(job.id), job.prompt, job.input_image_key)
         provider_name = job.provider
         external_id = job.provider_job_id
@@ -75,6 +79,7 @@ def run_job(job_id: str) -> None:
                     current.version += 1
                     current.updated_at = utc_now()
                     db.commit()
+                    publish_change(current.id, current.version)
             run_job.apply_async(args=[job_id], countdown=2)
             return
         if result.status != "completed" or not result.output_bytes:
@@ -91,6 +96,7 @@ def run_job(job_id: str) -> None:
             current.version += 1
             current.updated_at = current.finished_at = utc_now()
             db.commit()
+            publish_change(current.id, current.version)
     except Exception:
         with SessionLocal() as db:
             current = db.scalar(select(Job).where(Job.id == identifier).with_for_update())
@@ -102,6 +108,7 @@ def run_job(job_id: str) -> None:
             current.updated_at = current.finished_at = utc_now()
             refund(db, current)
             db.commit()
+            publish_change(current.id, current.version)
 
 
 @celery_app.task(name="app.worker.recover_jobs")

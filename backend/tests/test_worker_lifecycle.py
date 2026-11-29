@@ -5,7 +5,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app import worker
+from app import realtime, worker
 from app.db import Base
 from app.models import Job, User
 from app.providers.base import PollResult, Submission
@@ -52,6 +52,12 @@ def database(
     Base.metadata.create_all(engine)
     sessions = sessionmaker(engine, expire_on_commit=False)
     monkeypatch.setattr(worker, "SessionLocal", sessions)
+
+    class SilentRedis:
+        def publish(self, channel, version):
+            pass
+
+    monkeypatch.setattr(realtime, "redis_client", lambda: SilentRedis())
     with sessions() as db:
         user = User(email="worker@example.com", password_hash="unused", credits_balance=5)
         db.add(user)
@@ -114,3 +120,43 @@ def test_provider_failure_refunds_once(database, monkeypatch):
         assert current.status == "failed"
         assert current.error_code == "provider_unavailable"
         assert db.get(User, user.id).credits_balance == 5
+
+
+def test_worker_publishes_only_committed_start_and_completion(database, monkeypatch):
+    sessions, job, _ = database
+    observed = []
+
+    class RedisObserver:
+        def publish(self, channel, version):
+            with sessions() as db:
+                current = db.get(Job, job.id)
+                observed.append((channel, int(version), current.version, current.status))
+
+    monkeypatch.setattr(realtime, "redis_client", lambda: RedisObserver())
+    monkeypatch.setattr(worker, "Storage", FakeStorage)
+    monkeypatch.setattr(
+        worker,
+        "get_provider",
+        lambda name: FakeProvider(PollResult("completed", 100, b"video")),
+    )
+    worker.run_job(str(job.id))
+    assert observed == [
+        (f"jobs:{job.id}:events", 2, 2, "processing"),
+        (f"jobs:{job.id}:events", 4, 4, "completed"),
+    ]
+
+
+def test_cancel_publishes_committed_terminal_state(database, monkeypatch):
+    sessions, job, user = database
+    observed = []
+
+    class RedisObserver:
+        def publish(self, channel, version):
+            with sessions() as db:
+                current = db.get(Job, job.id)
+                observed.append((int(version), current.version, current.status))
+
+    monkeypatch.setattr(realtime, "redis_client", lambda: RedisObserver())
+    with sessions() as db:
+        cancel_job(db, user.id, job.id)
+    assert observed == [(2, 2, "cancelled")]

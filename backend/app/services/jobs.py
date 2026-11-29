@@ -209,6 +209,9 @@ def cancel_job(db: Session, user_id: UUID, job_id: UUID) -> Job:
     job.updated_at = job.finished_at = utc_now()
     refund(db, job)
     db.commit()
+    from app.realtime import publish_change
+
+    publish_change(job.id, job.version)
     return job
 
 
