@@ -1,0 +1,104 @@
+@import "tailwindcss";
+
+:root {
+  --studio-bg: #090a0f;
+  --studio-surface: #11131a;
+  --studio-elevated: #171a24;
+  --studio-border: #222736;
+  --studio-border-strong: #2f364a;
+  --studio-fg: #f3f4f6;
+  --studio-muted: #94a3b8;
+  --studio-subtle: #64748b;
+  --studio-accent: #f59e0b;
+  --studio-accent-hover: #fbbf24;
+  --studio-accent-fg: #090a0f;
+  --studio-cyan: #22d3ee;
+  --studio-danger: #f43f5e;
+  --studio-success: #10b981;
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+html {
+  color-scheme: dark;
+  background-color: var(--studio-bg);
+  color: var(--studio-fg);
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  overscroll-behavior: none;
+  font-family: "Plus Jakarta Sans", "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+
+body {
+  min-height: 100svh;
+  background-color: var(--studio-bg);
+  color: var(--studio-fg);
+  overscroll-behavior: none;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+code,
+pre,
+.font-mono {
+  font-family: "JetBrains Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* Prevent iOS Safari zoom on input focus without disabling pinch-to-zoom */
+@media (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
+}
+
+button,
+a,
+[role="button"] {
+  touch-action: manipulation;
+}
+
+button,
+[role="button"] {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* Tactile press & capability-gated hover utility */
+.studio-pressable {
+  transition:
+    transform 140ms var(--ease-out),
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    opacity 140ms ease;
+}
+
+.studio-pressable:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .studio-hover-surface:hover:not(:disabled) {
+    background-color: var(--studio-elevated);
+    border-color: var(--studio-border-strong);
+  }
+
+  .studio-hover-accent:hover:not(:disabled) {
+    background-color: var(--studio-accent-hover);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .studio-pressable {
+    transition: opacity 150ms ease, background-color 150ms ease, border-color 150ms ease;
+  }
+
+  .studio-pressable:active:not(:disabled) {
+    transform: none;
+  }
+}
