@@ -1,29 +1,31 @@
-import { ListVideo } from "lucide-react";
-import { Card } from "@/components/ui/Card";
+import { AdminJobsView } from "@/components/admin/AdminJobsView";
 
-export default function AdminJobsPage() {
+export interface AdminJobsPageProps {
+  searchParams: Promise<{
+    user_id?: string | string[];
+  }>;
+}
+
+export default async function AdminJobsPage({
+  searchParams,
+}: AdminJobsPageProps) {
+  const resolved = await searchParams;
+  const rawUserId = Array.isArray(resolved.user_id)
+    ? (resolved.user_id[0] ?? "")
+    : (resolved.user_id ?? "");
+
   return (
     <div className="space-y-6">
-      <header>
+      <header className="space-y-1">
         <h1 className="text-xl font-semibold tracking-tight text-[#f3f4f6]">
           Giám sát mọi Job
         </h1>
-        <p className="mt-1 text-sm text-[#94a3b8]">
-          Theo dõi toàn bộ hàng đợi render của hệ thống và huỷ job khi cần thiết.
+        <p className="max-w-2xl text-sm leading-relaxed text-[#94a3b8]">
+          Theo dõi toàn bộ hàng đợi kết xuất của hệ thống, lọc theo người dùng và huỷ các job đang chạy khi cần thiết.
         </p>
       </header>
 
-      <Card className="flex flex-col items-center justify-center px-6 py-16 text-center">
-        <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-[#22d3ee]/35 bg-[#22d3ee]/12 text-[#67e8f9]">
-          <ListVideo className="h-5 w-5" />
-        </div>
-        <h2 className="mt-4 text-base font-semibold text-[#f3f4f6]">
-          Màn hình giám sát job toàn hệ thống sẽ triển khai ở Giai đoạn 4
-        </h2>
-        <p className="mt-1.5 max-w-md text-sm text-[#94a3b8]">
-          Tầng API quản trị và phân quyền đã sẵn sàng.
-        </p>
-      </Card>
+      <AdminJobsView initialUserId={rawUserId} />
     </div>
   );
 }

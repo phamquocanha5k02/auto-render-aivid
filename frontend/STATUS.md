@@ -70,5 +70,27 @@ Nhánh làm việc: `frontend-dev`
 
 ---
 
-## Các giai đoạn tiếp theo
-- [ ] **Giai đoạn 4**: Trang số dư & lịch sử giao dịch credit (`/credits`) + Khu vực quản trị (`/admin/users`, `/admin/jobs`, điều chỉnh credit có `reason` và `Idempotency-Key`).
+## Giai đoạn 4: Số dư & Lịch sử Credit (`/credits`) + Khu vực Quản trị (`/admin/*`) — Hoàn thành
+
+### Hạng mục đã triển khai
+- **Logic thuần & Hooks điều phối (`src/lib/credits-and-admin.ts`, `src/hooks/useCreditLedger.ts`, `src/hooks/useAdminUsers.ts`, `src/hooks/useAdminJobs.ts`)**:
+  - Định dạng biến động credit có dấu (`formatSignedCredits`), phân trang cursor chống trùng lặp (`mergeUniqueById`), kiểm tra điều chỉnh credit (`parseAdminAdjustInput` chặn số dư dự kiến âm trước khi gửi request và kiểm tra `reason` `3..500` ký tự), và kiểm tra định dạng `UUID` cho bộ lọc `user_id` (`isValidUuidFilter`).
+  - `submitAdminCreditAdjustment`: Bảo vệ `POST /api/v1/admin/users/{user_id}/credits` bằng `IdempotencyTracker` — giữ nguyên `Idempotency-Key` khi gặp lỗi mạng tạm thời để không cộng/trừ trùng hai lần, và tự đồng bộ `TopBar` nếu quản trị viên điều chỉnh chính tài khoản của mình.
+- **Giao diện Sổ cái Credit & Khu vực Quản trị (`src/components/credits/*`, `src/components/admin/*`, `src/app/(studio)/credits/page.tsx`, `src/app/(studio)/admin/*`)**:
+  - `CreditsOverviewView` & `CreditTransactionList`: Hiển thị số dư khả dụng trực tiếp, giải thích 3 loại giao dịch (`reserve`, `refund`, `adjustment`), liên kết trực tiếp từ biến động `job_id` sang `/jobs/[jobId]`, hỗ trợ tải thêm theo `next_cursor`.
+  - `AdminUsersView` (`/admin/users`): Bảng điều khiển 2 cột tra cứu tài khoản, xem sổ cái riêng của từng người dùng (`GET /admin/users/{user_id}/credits/transactions`), điều chỉnh cộng/trừ credit kèm xem trước số dư sau điều chỉnh và liên kết nhảy thẳng sang danh sách job của người dùng đó.
+  - `AdminJobsView` (`/admin/jobs`): Giám sát job toàn hệ thống, lọc theo `user_id` (hỗ trợ query `?user_id=...`) và `status`, hộp thoại kiểm tra chi tiết (`GET /admin/jobs/{job_id}`) và nút huỷ khẩn cấp (`POST /admin/jobs/{job_id}/cancel`) kèm hoàn credit cho chủ sở hữu.
+
+### Kiểm tra chất lượng (Pass)
+- `npm run lint` (`eslint src`): Pass (0 lỗi, 0 cảnh báo)
+- `npm run typecheck` (`tsc --noEmit`): Pass (0 lỗi)
+- `npm test` (36/36 test đơn vị & tích hợp MSW trên toàn bộ 4 giai đoạn): Pass
+- `npm run build` (`next build`): Pass
+
+---
+
+## Tổng kết Frontend
+- [x] **Giai đoạn 1**: Khung Layout + Auth + API Client + MSW
+- [x] **Giai đoạn 2**: Trang tạo video (`/create` — Text/Image-to-Video, presigned PUT, quản lý `Idempotency-Key`)
+- [x] **Giai đoạn 3**: Tiến độ SSE trực tiếp + Thư viện video (`/gallery`) + Trang chi tiết job (`/jobs/[jobId]`)
+- [x] **Giai đoạn 4**: Trang số dư & lịch sử credit (`/credits`) + Khu vực quản trị (`/admin/users`, `/admin/jobs`)
