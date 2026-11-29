@@ -1,0 +1,736 @@
+openapi: 3.0.3
+info:
+  title: AI Video Studio API
+  version: 1.0.0
+  description: |
+    Giả định của contract v1: API đặt dưới /api/v1; auth dùng JWT Bearer access token
+    (chưa có refresh token); credit là số nguyên; prompt dài tối đa 2000 ký tự;
+    ảnh upload tối đa 10 MiB; giá, quota và thời hạn token do cấu hình backend quyết định.
+    Job có version tăng sau mỗi commit để sắp thứ tự SSE; retry thêm source_job_id.
+    Retry chỉ áp dụng cho job failed/cancelled và tạo job mới, không đổi trạng thái job cũ.
+    Reserve credit ghi debit âm; failed/cancelled hoàn credit đúng một lần, completed
+    giữ khoản đã reserve. Mức credit mỗi job do cấu hình/chính sách backend quyết định.
+    Tất cả thời gian là RFC 3339 UTC. Mọi lỗi JSON có dạng {"error":{"code","message"}}.
+    Backend không trả provider secret, object key video hoặc lỗi nội bộ trong response.
+servers:
+  - url: /api/v1
+tags:
+  - name: Auth
+  - name: Uploads
+  - name: Jobs
+  - name: Credits
+  - name: Admin
+  - name: Realtime
+security:
+  - bearerAuth: []
+paths:
+  /auth/register:
+    post:
+      tags: [Auth]
+      operationId: register
+      summary: Đăng ký user
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: Đăng ký thành công; chưa đăng nhập tự động.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+  /auth/login:
+    post:
+      tags: [Auth]
+      operationId: login
+      summary: Lấy JWT access token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Đăng nhập thành công.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '401': { $ref: '#/components/responses/InvalidCredentials' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+  /auth/me:
+    get:
+      tags: [Auth]
+      operationId: getMe
+      summary: Xem user hiện tại
+      responses:
+        '200':
+          description: User hiện tại.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+  /uploads/images/presign:
+    post:
+      tags: [Uploads]
+      operationId: presignImageUpload
+      summary: Tạo presigned PUT URL cho ảnh đầu vào
+      description: |
+        Bucket private. Client PUT đúng Content-Type và kích thước đã khai báo.
+        Backend tạo object_key gắn với user, kiểm tra object thực tế trước khi tạo job;
+        URL hết hạn không làm object đã upload mất hiệu lực. Không chấp nhận URL tuỳ ý từ client.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PresignImageRequest'
+      responses:
+        '201':
+          description: URL ký sẵn và object key của ảnh.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PresignImageResponse'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+  /jobs:
+    post:
+      tags: [Jobs]
+      operationId: createJob
+      summary: Tạo job text-to-video hoặc image-to-video
+      description: |
+        Backend chọn provider bằng VIDEO_PROVIDER. Tạo job queued và reserve credit
+        nguyên tử trước khi enqueue; nếu không đủ credit trả 402. Cùng Idempotency-Key
+        và cùng payload của cùng user trả lại đúng job đã tạo (201), không trừ lần hai;
+        dùng lại key với payload khác trả 409.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateJobRequest'
+      responses:
+        '201':
+          description: Job đã được xếp hàng.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/InsufficientCredits' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+    get:
+      tags: [Jobs]
+      operationId: listJobs
+      summary: Liệt kê job của user hiện tại
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - name: status
+          in: query
+          description: Lọc theo đúng một trạng thái.
+          schema:
+            $ref: '#/components/schemas/JobStatus'
+      responses:
+        '200':
+          description: Sắp xếp theo created_at giảm dần rồi id giảm dần.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobPage'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+  /jobs/{job_id}:
+    parameters:
+      - $ref: '#/components/parameters/JobId'
+    get:
+      tags: [Jobs]
+      operationId: getJob
+      summary: Xem chi tiết job của mình
+      description: GET lại để lấy output_url mới khi presigned URL hết hạn.
+      responses:
+        '200':
+          description: Job hiện tại từ PostgreSQL.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+  /jobs/{job_id}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/JobId'
+    post:
+      tags: [Jobs]
+      operationId: cancelJob
+      summary: Huỷ job của mình
+      description: |
+        queued/processing chuyển sang cancelled bằng cập nhật có điều kiện rồi yêu cầu
+        provider huỷ best-effort. Job đã cancelled trả 200 và giữ nguyên; completed/failed
+        trả 409. Callback muộn không được ghi đè terminal state.
+      responses:
+        '200':
+          description: Job cancelled.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+  /jobs/{job_id}/retry:
+    parameters:
+      - $ref: '#/components/parameters/JobId'
+    post:
+      tags: [Jobs]
+      operationId: retryJob
+      summary: Tạo job mới từ job failed/cancelled
+      description: |
+        Sao chép mode, prompt và input_image_key sau khi xác minh ảnh còn tồn tại/quyền
+        truy cập. Job cũ giữ terminal state; job mới có source_job_id. Reserve credit
+        cho lần render mới. Idempotency-Key có cùng ngữ nghĩa như POST /jobs.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201':
+          description: Job mới đã được xếp hàng.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/InsufficientCredits' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+  /jobs/{job_id}/events:
+    parameters:
+      - $ref: '#/components/parameters/JobId'
+    get:
+      tags: [Realtime]
+      operationId: streamJobEvents
+      summary: SSE tiến độ của một job
+      description: |
+        Dùng Authorization Bearer qua fetch streaming; native EventSource không gửi
+        Authorization header. Wire format, reconnect và event payload ở realtime.md.
+      responses:
+        '200':
+          description: SSE stream; gửi snapshot ngay sau khi kết nối.
+          headers:
+            Cache-Control:
+              schema: { type: string, example: no-cache }
+          content:
+            text/event-stream:
+              schema: { type: string, description: SSE theo contracts/realtime.md }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+  /credits/balance:
+    get:
+      tags: [Credits]
+      operationId: getCreditBalance
+      summary: Xem số dư credit hiện tại
+      responses:
+        '200':
+          description: Số dư sau các transaction đã commit.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditBalance'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+  /credits/transactions:
+    get:
+      tags: [Credits]
+      operationId: listCreditTransactions
+      summary: Lịch sử credit của mình
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Sắp xếp theo created_at giảm dần rồi id giảm dần.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditTransactionPage'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+  /admin/users:
+    get:
+      tags: [Admin]
+      operationId: adminListUsers
+      summary: Admin liệt kê user
+      description: Chỉ role admin; user thường nhận 403.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Danh sách user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserPage'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+  /admin/jobs:
+    get:
+      tags: [Admin]
+      operationId: adminListJobs
+      summary: Admin liệt kê job của mọi user
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - name: user_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/JobStatus'
+      responses:
+        '200':
+          description: Danh sách job.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobPage'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+  /admin/users/{user_id}:
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+    get:
+      tags: [Admin]
+      operationId: adminGetUser
+      summary: Admin xem user và số dư credit
+      responses:
+        '200':
+          description: User và số dư hiện tại.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUser'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+  /admin/jobs/{job_id}:
+    parameters:
+      - $ref: '#/components/parameters/JobId'
+    get:
+      tags: [Admin]
+      operationId: adminGetJob
+      summary: Admin xem chi tiết job bất kỳ
+      responses:
+        '200':
+          description: Job hiện tại.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+  /admin/users/{user_id}/credits:
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+    post:
+      tags: [Admin]
+      operationId: adminAdjustCredits
+      summary: Admin điều chỉnh credit có audit
+      description: |
+        amount dương là cộng, âm là trừ. Cập nhật số dư và ghi transaction nguyên tử;
+        không cho số dư âm. Cùng Idempotency-Key của cùng admin với cùng payload
+        trả lại transaction cũ (201); key trùng khác payload trả 409.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdjustCreditsRequest'
+      responses:
+        '201':
+          description: Transaction điều chỉnh đã commit.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditTransaction'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+  /admin/users/{user_id}/credits/transactions:
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+    get:
+      tags: [Admin]
+      operationId: adminListCreditTransactions
+      summary: Admin xem lịch sử credit của một user
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Transaction của user theo created_at giảm dần rồi id giảm dần.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditTransactionPage'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+  /admin/jobs/{job_id}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/JobId'
+    post:
+      tags: [Admin]
+      operationId: adminCancelJob
+      summary: Admin huỷ job của bất kỳ user nào
+      description: Cùng quy tắc trạng thái và idempotency như POST /jobs/{job_id}/cancel.
+      responses:
+        '200':
+          description: Job cancelled.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Access token ở Authorization header; không đặt JWT trong URL.
+  parameters:
+    JobId:
+      name: job_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    UserId:
+      name: user_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    Cursor:
+      name: cursor
+      in: query
+      description: Opaque cursor từ next_cursor; không tự giải mã.
+      schema: { type: string, minLength: 1 }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Chuỗi ngẫu nhiên duy nhất cho một thao tác logic; lưu theo user và endpoint.
+      schema: { type: string, minLength: 8, maxLength: 128 }
+  schemas:
+    UserRole:
+      type: string
+      enum: [user, admin]
+    User:
+      type: object
+      additionalProperties: false
+      required: [id, email, role, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email, maxLength: 320 }
+        role: { $ref: '#/components/schemas/UserRole' }
+        created_at: { type: string, format: date-time }
+    AdminUser:
+      type: object
+      additionalProperties: false
+      required: [id, email, role, credits_balance, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email, maxLength: 320 }
+        role: { $ref: '#/components/schemas/UserRole' }
+        credits_balance: { type: integer, format: int64, minimum: 0 }
+        created_at: { type: string, format: date-time }
+    RegisterRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email: { type: string, format: email, maxLength: 320 }
+        password: { type: string, minLength: 12, maxLength: 128, writeOnly: true }
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string, writeOnly: true }
+    TokenResponse:
+      type: object
+      additionalProperties: false
+      required: [access_token, token_type, expires_in]
+      properties:
+        access_token: { type: string, description: JWT access token }
+        token_type: { type: string, enum: [bearer] }
+        expires_in: { type: integer, minimum: 1, description: Thời hạn token tính bằng giây. }
+    JobStatus:
+      type: string
+      description: |
+        Nguồn sự thật duy nhất cho trạng thái job. Chỉ chuyển queued → processing/failed/cancelled
+        hoặc processing → completed/failed/cancelled. completed, failed, cancelled là terminal.
+      enum: [queued, processing, completed, failed, cancelled]
+    JobMode:
+      type: string
+      enum: [text_to_video, image_to_video]
+    TextJobRequest:
+      type: object
+      additionalProperties: false
+      required: [mode, prompt]
+      properties:
+        mode: { type: string, enum: [text_to_video] }
+        prompt: { type: string, minLength: 1, maxLength: 2000 }
+    ImageJobRequest:
+      type: object
+      additionalProperties: false
+      required: [mode, prompt, input_image_key]
+      properties:
+        mode: { type: string, enum: [image_to_video] }
+        prompt: { type: string, minLength: 1, maxLength: 2000 }
+        input_image_key: { type: string, minLength: 1, description: Key nhận từ presign của chính user. }
+    CreateJobRequest:
+      oneOf:
+        - $ref: '#/components/schemas/TextJobRequest'
+        - $ref: '#/components/schemas/ImageJobRequest'
+      discriminator:
+        propertyName: mode
+        mapping:
+          text_to_video: '#/components/schemas/TextJobRequest'
+          image_to_video: '#/components/schemas/ImageJobRequest'
+    Job:
+      type: object
+      additionalProperties: false
+      required: [id, user_id, source_job_id, mode, prompt, input_image_key, status, progress, version, provider, output_url, output_url_expires_at, error_code, created_at, updated_at, started_at, finished_at]
+      properties:
+        id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        source_job_id: { type: string, format: uuid, nullable: true, description: Job gốc nếu tạo bằng retry. }
+        mode: { $ref: '#/components/schemas/JobMode' }
+        prompt: { type: string }
+        input_image_key: { type: string, nullable: true }
+        status: { $ref: '#/components/schemas/JobStatus' }
+        progress: { type: integer, minimum: 0, maximum: 100, description: Không giảm; completed luôn bằng 100. }
+        version: { type: integer, format: int64, minimum: 1, description: Tăng sau mỗi lần commit thay đổi job; dùng để loại sự kiện SSE cũ. }
+        provider: { type: string, enum: [mock, fal, local] }
+        output_url: { type: string, format: uri, nullable: true, description: Chỉ có khi completed; presigned URL ngắn hạn. }
+        output_url_expires_at: { type: string, format: date-time, nullable: true }
+        error_code: { type: string, nullable: true, description: Mã an toàn để hiển thị; chỉ có khi failed. }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        started_at: { type: string, format: date-time, nullable: true }
+        finished_at: { type: string, format: date-time, nullable: true }
+    JobPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Job' } }
+        next_cursor: { type: string, nullable: true }
+    PresignImageRequest:
+      type: object
+      additionalProperties: false
+      required: [content_type, size_bytes]
+      properties:
+        content_type: { type: string, enum: [image/jpeg, image/png, image/webp] }
+        size_bytes: { type: integer, minimum: 1, maximum: 10485760 }
+    PresignImageResponse:
+      type: object
+      additionalProperties: false
+      required: [upload_url, method, headers, object_key, expires_at]
+      properties:
+        upload_url: { type: string, format: uri, description: Presigned URL; không ghi log. }
+        method: { type: string, enum: [PUT] }
+        headers:
+          type: object
+          description: Client phải gửi chính xác các header đã ký khi PUT.
+          additionalProperties: { type: string }
+        object_key: { type: string }
+        expires_at: { type: string, format: date-time }
+    CreditBalance:
+      type: object
+      additionalProperties: false
+      required: [balance]
+      properties:
+        balance: { type: integer, format: int64, minimum: 0 }
+    CreditTransactionKind:
+      type: string
+      enum: [reserve, refund, adjustment]
+    CreditTransaction:
+      type: object
+      additionalProperties: false
+      required: [id, user_id, job_id, kind, amount, balance_after, actor_user_id, reason, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        job_id: { type: string, format: uuid, nullable: true }
+        kind: { $ref: '#/components/schemas/CreditTransactionKind' }
+        amount: { type: integer, format: int64, description: Debit âm, credit dương; khác 0. }
+        balance_after: { type: integer, format: int64, minimum: 0 }
+        actor_user_id: { type: string, format: uuid, nullable: true }
+        reason: { type: string, nullable: true, description: Lý do admin adjustment; không dùng cho reserve/refund. }
+        created_at: { type: string, format: date-time }
+    CreditTransactionPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/CreditTransaction' } }
+        next_cursor: { type: string, nullable: true }
+    UserPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/AdminUser' } }
+        next_cursor: { type: string, nullable: true }
+    AdjustCreditsRequest:
+      type: object
+      additionalProperties: false
+      required: [amount, reason]
+      properties:
+        amount: { type: integer, format: int64, minimum: -1000000, maximum: 1000000, description: Khác 0. }
+        reason: { type: string, minLength: 3, maxLength: 500 }
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code: { type: string, description: Mã máy đọc được dạng snake_case. }
+            message: { type: string, description: Thông báo an toàn cho người dùng. }
+  responses:
+    Unauthorized:
+      description: 401 — thiếu, sai hoặc hết hạn JWT; code unauthorized.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { error: { code: unauthorized, message: Cần đăng nhập. } }
+    InvalidCredentials:
+      description: 401 — email hoặc mật khẩu không đúng; code invalid_credentials.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { error: { code: invalid_credentials, message: Thông tin đăng nhập không đúng. } }
+    Forbidden:
+      description: 403 — role không đủ quyền; code forbidden.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { error: { code: forbidden, message: Không có quyền thực hiện. } }
+    NotFound:
+      description: 404 — không tồn tại hoặc không thuộc user; code not_found.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { error: { code: not_found, message: Không tìm thấy tài nguyên. } }
+    Conflict:
+      description: 409 — trạng thái không hợp lệ, email/key trùng hoặc key dùng lại với payload khác; code conflict.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { error: { code: conflict, message: Yêu cầu xung đột với trạng thái hiện tại. } }
+    InsufficientCredits:
+      description: 402 — không đủ credit; code insufficient_credits.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { error: { code: insufficient_credits, message: Không đủ credit. } }
+    ValidationError:
+      description: 422 — input sai, ảnh không tồn tại/không thuộc user hoặc prompt bị từ chối; code validation_error hoặc prompt_rejected.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { error: { code: validation_error, message: Dữ liệu không hợp lệ. } }
+    PayloadTooLarge:
+      description: 413 — ảnh vượt giới hạn; code payload_too_large.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { error: { code: payload_too_large, message: Ảnh quá lớn. } }
+    UnsupportedMediaType:
+      description: 415 — định dạng ảnh không hỗ trợ; code unsupported_media_type.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { error: { code: unsupported_media_type, message: Định dạng ảnh không hỗ trợ. } }
+    RateLimited:
+      description: 429 — vượt rate limit/quota tạm thời; code rate_limited.
+      headers:
+        Retry-After:
+          description: Số giây nên chờ trước khi thử lại.
+          schema: { type: integer, minimum: 1 }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { error: { code: rate_limited, message: Thử lại sau. } }
+    UnexpectedError:
+      description: 5xx — lỗi máy chủ/provider; code internal_error hoặc provider_unavailable; không lộ chi tiết nội bộ.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { error: { code: internal_error, message: Có lỗi xảy ra. } }
