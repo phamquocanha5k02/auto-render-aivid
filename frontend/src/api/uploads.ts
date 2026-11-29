@@ -6,10 +6,12 @@ export type PresignImageResponse = components["schemas"]["PresignImageResponse"]
 
 export function presignImageUpload(
   payload: PresignImageRequest,
+  signal?: AbortSignal,
 ): Promise<PresignImageResponse> {
   return apiRequest<PresignImageResponse>("/uploads/images/presign", {
     method: "POST",
     body: payload,
+    signal,
   });
 }
 
