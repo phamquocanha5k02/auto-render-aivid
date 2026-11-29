@@ -29,7 +29,27 @@ Nhánh làm việc: `frontend-dev`
 
 ---
 
+## Giai đoạn 2: Trang Tạo Video (`/create`) — Hoàn thành
+
+### Hạng mục đã triển khai
+- **Logic thuần & Điều phối hợp đồng (`src/lib/create-job-flow.ts`, `src/hooks/useImageUpload.ts`, `src/hooks/useCreateVideoJob.ts`)**:
+  - Sinh payload khớp chặt `CreateJobRequest` trong `contracts/openapi.yaml` (`TextJobRequest` chỉ gồm `{ mode, prompt }`; `ImageJobRequest` gồm `{ mode, prompt, input_image_key }`, không gửi thêm bất kỳ trường ngoài hợp đồng nào).
+  - Kiểm tra ảnh phía client (`image/jpeg | image/png | image/webp`, `1..10485760` bytes) trước khi gọi `POST /api/v1/uploads/images/presign` và `PUT` trực tiếp lên `upload_url` với đúng signed `headers`, hỗ trợ `AbortController` và tự thu hồi `ObjectURL`.
+  - Quản lý `Idempotency-Key` qua `IdempotencyTracker`: giữ nguyên khoá khi gặp lỗi mạng tạm thời / `429` / `5xx` để gửi lại an toàn không trừ credit hai lần, và xoay khoá mới sau khi tạo job thành công hoặc gặp lỗi nghiệp vụ (`402`, `409`, `422`).
+  - Tự động phát sự kiện làm mới số dư credit (`triggerCreditBalanceRefresh`) ngay sau `201 Created`, xử lý đếm ngược `Retry-After` khi gặp `429 rate_limited` và hiển thị hướng dẫn rõ cho `402 insufficient_credits` / `422 prompt_rejected`.
+- **Giao diện Bàn dựng Video Dark Studio (`src/components/create/*`, `src/components/ui/Textarea.tsx`, `src/app/(studio)/create/page.tsx`)**:
+  - `ModeTabs`: Chuyển chế độ **Từ kịch bản văn bản (`text_to_video`)** và **Từ khung hình gốc (`image_to_video`)** trên nền `@radix-ui/react-tabs` hỗ trợ đầy đủ bàn phím.
+  - `ImageUploadDropzone`: Vùng kéo-thả / chọn tệp ảnh, xem trước khung hình 16:9, rút gọn tên tệp dài ở giữa (`truncateMiddleFilename`) giữ nguyên phần mở rộng, báo trạng thái tải lên kho riêng tư và cho phép thử tải lại / đổi / xoá ảnh.
+  - `VideoCreationStudio`: Khung soạn kịch bản có bộ đếm ký tự `tabular-nums` (`0 / 2.000`), gợi ý cảnh quay mẫu một chạm, chữ input `>= 16px` trên thiết bị cảm ứng chống tự zoom trên iOS.
+  - `CreditSummaryPanel` & `RecentSubmittedJobCard`: Hiển thị số dư khả dụng trực tiếp (không chặn thao tác tạo job nếu endpoint số dư chưa sẵn sàng ở backend giai đoạn đầu), giải thích quy tắc tạm giữ/hoàn credit theo hợp đồng v1, và liệt kê các job vừa xếp hàng trong phiên kèm liên kết sang `/gallery`.
+
+### Kiểm tra chất lượng (Pass)
+- `npm run lint` (`eslint src`): Pass (0 lỗi, 0 cảnh báo)
+- `npm run typecheck` (`tsc --noEmit`): Pass (0 lỗi)
+- `npm test` (22/22 test đơn vị & tích hợp MSW/SSE/Upload/Idempotency): Pass
+
+---
+
 ## Các giai đoạn tiếp theo
-- [ ] **Giai đoạn 2**: Trang tạo video (`/create` — tab Text-to-Video / Image-to-Video, presigned upload, hiển thị thông tin credit; xem ghi chú đề xuất hợp đồng tại `CONTRACT_REQUESTS.md`).
 - [ ] **Giai đoạn 3**: Tiến độ SSE trực tiếp + Thư viện video (`/gallery` phân trang cursor, lọc trạng thái) + Trang chi tiết job (`/jobs/[jobId]`, cancel, retry tạo job mới, làm mới `output_url` hết hạn).
 - [ ] **Giai đoạn 4**: Trang số dư & lịch sử giao dịch credit (`/credits`) + Khu vực quản trị (`/admin/users`, `/admin/jobs`, điều chỉnh credit có `reason` và `Idempotency-Key`).
